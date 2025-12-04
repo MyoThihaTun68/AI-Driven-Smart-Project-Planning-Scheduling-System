@@ -1,0 +1,159 @@
+{
+    "nodes": [
+        {
+            "parameters": {
+                "rule": {
+                    "interval": [
+                        {
+                            "field": "hours",
+                            "hoursInterval": 6
+                        }
+                    ]
+                }
+            },
+            "id": "5bf28b80-05e0-4014-8cc1-43be7e22ad1a",
+            "name": "Schedule - Every 6 Hours",
+            "type": "n8n-nodes-base.scheduleTrigger",
+            "typeVersion": 1.2,
+            "position": [
+                -4016,
+                3344
+            ]
+        },
+        {
+            "parameters": {
+                "operation": "getAll",
+                "tableId": "activity_logs",
+                "returnAll": true,
+                "filters": {
+                    "conditions": [
+                        {
+                            "keyName": "timestamp",
+                            "condition": "gte",
+                            "keyValue": "={{ $now.minus({ days: 30 }).toISO() }}"
+                        }
+                    ]
+                }
+            },
+            "id": "735102d4-730a-42aa-95f6-48d605d32441",
+            "name": "Supabase - Get Activity Data",
+            "type": "n8n-nodes-base.supabase",
+            "typeVersion": 1,
+            "position": [
+                -3792,
+                3344
+            ],
+            "credentials": {
+                "supabaseApi": {
+                    "id": "3B7NZNYjAMqIIe66",
+                    "name": "Supabase account"
+                }
+            }
+        },
+        {
+            "parameters": {
+                "jsCode": "// Group activity data by user and hour\nconst items = $input.all();\nconst userHourMap = new Map();\n\n// Aggregate data by user and hour\nitems.forEach(item => {\n  const userId = item.json.user_id;\n  const hour = item.json.hour_of_day;\n  const key = `${userId}_${hour}`;\n  \n  if (!userHourMap.has(key)) {\n    userHourMap.set(key, {\n      user_id: userId,\n      hour_of_day: hour,\n      energy_levels: [],\n      activity_count: 0\n    });\n  }\n  \n  const entry = userHourMap.get(key);\n  if (item.json.energy_level !== null && item.json.energy_level !== undefined) {\n    entry.energy_levels.push(item.json.energy_level);\n  }\n  entry.activity_count++;\n});\n\n// Calculate averages and group by user\nconst userMap = new Map();\n\nfor (const [key, data] of userHourMap) {\n  const userId = data.user_id;\n  const avgEnergy = data.energy_levels.length > 0 \n    ? data.energy_levels.reduce((sum, val) => sum + val, 0) / data.energy_levels.length \n    : 0;\n  \n  if (!userMap.has(userId)) {\n    userMap.set(userId, []);\n  }\n  \n  userMap.get(userId).push({\n    hour_of_day: data.hour_of_day,\n    avg_energy: avgEnergy,\n    activity_count: data.activity_count\n  });\n}\n\n// Analyze patterns for each user\nconst results = [];\n\nfor (const [userId, activities] of userMap) {\n  // Sort by hour\n  activities.sort((a, b) => a.hour_of_day - b.hour_of_day);\n  \n  // Calculate total activities\n  const totalActivities = activities.reduce((sum, a) => sum + a.activity_count, 0);\n  const confidence = Math.min(totalActivities / 50, 1);\n  \n  // Handle small datasets (less than 3 hours of data)\n  if (activities.length < 3) {\n    // Find the single highest and lowest energy hours\n    const sortedByEnergy = [...activities].sort((a, b) => b.avg_energy - a.avg_energy);\n    \n    if (sortedByEnergy.length > 0 && sortedByEnergy[0].avg_energy > 0) {\n      const peak = sortedByEnergy[0];\n      results.push({\n        json: {\n          user_id: userId,\n          pattern_type: 'peak_energy',\n          hour_start: peak.hour_of_day,\n          hour_end: peak.hour_of_day,\n          confidence_score: (confidence * 0.5).toFixed(2),\n          insights: `Early data suggests peak energy around ${peak.hour_of_day}:00. Keep logging to refine this pattern.`\n        }\n      });\n    }\n    \n    if (sortedByEnergy.length > 1 && sortedByEnergy[sortedByEnergy.length - 1].avg_energy > 0) {\n      const low = sortedByEnergy[sortedByEnergy.length - 1];\n      results.push({\n        json: {\n          user_id: userId,\n          pattern_type: 'low_energy',\n          hour_start: low.hour_of_day,\n          hour_end: low.hour_of_day,\n          confidence_score: (confidence * 0.5).toFixed(2),\n          insights: `Early data suggests lower energy around ${low.hour_of_day}:00. Keep logging to refine this pattern.`\n        }\n      });\n    }\n    \n    continue;\n  }\n  \n  // Find peak energy hours (top 3 consecutive hours with highest avg energy)\n  let peakStart = -1;\n  let peakEnd = -1;\n  let maxAvgEnergy = 0;\n  \n  for (let i = 0; i < activities.length - 2; i++) {\n    const threeHourAvg = (activities[i].avg_energy + activities[i+1].avg_energy + activities[i+2].avg_energy) / 3;\n    if (threeHourAvg > maxAvgEnergy) {\n      maxAvgEnergy = threeHourAvg;\n      peakStart = activities[i].hour_of_day;\n      peakEnd = activities[i+2].hour_of_day;\n    }\n  }\n  \n  // Find low energy hours\n  let lowStart = -1;\n  let lowEnd = -1;\n  let minAvgEnergy = 999;\n  \n  for (let i = 0; i < activities.length - 2; i++) {\n    const threeHourAvg = (activities[i].avg_energy + activities[i+1].avg_energy + activities[i+2].avg_energy) / 3;\n    if (threeHourAvg < minAvgEnergy && threeHourAvg > 0) {\n      minAvgEnergy = threeHourAvg;\n      lowStart = activities[i].hour_of_day;\n      lowEnd = activities[i+2].hour_of_day;\n    }\n  }\n  \n  // Generate insights\n  const peakInsight = peakStart >= 0 \n    ? `Your peak energy is ${peakStart}:00-${peakEnd}:00. Schedule important tasks during this window.` \n    : null;\n  const lowInsight = lowStart >= 0 \n    ? `Energy dips ${lowStart}:00-${lowEnd}:00. Perfect time for breaks or light tasks.` \n    : null;\n  \n  if (peakStart >= 0) {\n    results.push({\n      json: {\n        user_id: userId,\n        pattern_type: 'peak_energy',\n        hour_start: peakStart,\n        hour_end: peakEnd,\n        confidence_score: confidence.toFixed(2),\n        insights: peakInsight\n      }\n    });\n  }\n  \n  if (lowStart >= 0) {\n    results.push({\n      json: {\n        user_id: userId,\n        pattern_type: 'low_energy',\n        hour_start: lowStart,\n        hour_end: lowEnd,\n        confidence_score: confidence.toFixed(2),\n        insights: lowInsight\n      }\n    });\n  }\n}\n\n// If no results, return a message\nif (results.length === 0) {\n  return [{\n    json: {\n      message: 'Not enough data to detect patterns. Keep logging activities!'\n    }\n  }];\n}\n\nreturn results;"
+            },
+            "id": "512e2c58-3cdb-4729-af22-12a5efd78874",
+            "name": "Analyze Circadian Patterns",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                -3568,
+                3344
+            ]
+        },
+        {
+            "parameters": {
+                "tableId": "circadian_patterns",
+                "fieldsUi": {
+                    "fieldValues": [
+                        {
+                            "fieldId": "user_id",
+                            "fieldValue": "={{ $json.user_id }}"
+                        },
+                        {
+                            "fieldId": "pattern_type",
+                            "fieldValue": "={{ $json.pattern_type }}"
+                        },
+                        {
+                            "fieldId": "hour_start",
+                            "fieldValue": "={{ $json.hour_start }}"
+                        },
+                        {
+                            "fieldId": "hour_end",
+                            "fieldValue": "={{ $json.hour_end }}"
+                        },
+                        {
+                            "fieldId": "confidence_score",
+                            "fieldValue": "={{ $json.confidence_score }}"
+                        },
+                        {
+                            "fieldId": "insights",
+                            "fieldValue": "={{ $json.insights }}"
+                        },
+                        {
+                            "fieldId": "updated_at",
+                            "fieldValue": "={{ $now.toISO() }}"
+                        }
+                    ]
+                }
+            },
+            "id": "23003689-e2e6-4ce6-b416-e577af9eebce",
+            "name": "Supabase - Upsert Patterns",
+            "type": "n8n-nodes-base.supabase",
+            "typeVersion": 1,
+            "position": [
+                -3344,
+                3344
+            ],
+            "credentials": {
+                "supabaseApi": {
+                    "id": "3B7NZNYjAMqIIe66",
+                    "name": "Supabase account"
+                }
+            }
+        }
+    ],
+    "connections": {
+        "Schedule - Every 6 Hours": {
+            "main": [
+                [
+                    {
+                        "node": "Supabase - Get Activity Data",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Supabase - Get Activity Data": {
+            "main": [
+                [
+                    {
+                        "node": "Analyze Circadian Patterns",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Analyze Circadian Patterns": {
+            "main": [
+                [
+                    {
+                        "node": "Supabase - Upsert Patterns",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        }
+    },
+    "pinData": {},
+    "meta": {
+        "templateId": "ready-to-run-ai-workflow",
+        "templateCredsSetupCompleted": true,
+        "instanceId": "f04d2d390b5cf3736ad36b774b9cf705810e513a0c70473bf86f52e68bc44fc0"
+    }
+}

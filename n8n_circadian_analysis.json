@@ -1,0 +1,118 @@
+{
+    "nodes": [
+        {
+            "parameters": {
+                "rule": {
+                    "interval": [
+                        {
+                            "field": "hours",
+                            "hoursInterval": 6
+                        }
+                    ]
+                }
+            },
+            "id": "schedule-circadian-analysis",
+            "name": "Schedule - Every 6 Hours",
+            "type": "n8n-nodes-base.scheduleTrigger",
+            "typeVersion": 1.2,
+            "position": [
+                240,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "operation": "executeQuery",
+                "query": "=SELECT \n  user_id,\n  hour_of_day,\n  AVG(energy_level) as avg_energy,\n  AVG(productivity_score) as avg_productivity,\n  COUNT(*) as activity_count\nFROM activity_logs\nWHERE timestamp >= NOW() - INTERVAL '7 days'\nGROUP BY user_id, hour_of_day\nHAVING COUNT(*) >= 3\nORDER BY user_id, hour_of_day",
+                "options": {}
+            },
+            "id": "supabase-get-activity-data",
+            "name": "Supabase - Get Activity Data",
+            "type": "n8n-nodes-base.supabase",
+            "typeVersion": 1,
+            "position": [
+                460,
+                300
+            ],
+            "credentials": {
+                "supabaseApi": {
+                    "id": "YOUR_SUPABASE_CREDENTIALS_ID",
+                    "name": "Supabase account"
+                }
+            }
+        },
+        {
+            "parameters": {
+                "jsCode": "// Group activity data by user\nconst items = $input.all();\nconst userMap = new Map();\n\nitems.forEach(item => {\n  const userId = item.json.user_id;\n  if (!userMap.has(userId)) {\n    userMap.set(userId, []);\n  }\n  userMap.get(userId).push(item.json);\n});\n\n// Analyze patterns for each user\nconst results = [];\n\nfor (const [userId, activities] of userMap) {\n  // Sort by hour\n  activities.sort((a, b) => a.hour_of_day - b.hour_of_day);\n  \n  // Find peak energy hours (top 3 consecutive hours with highest avg energy)\n  let peakStart = -1;\n  let peakEnd = -1;\n  let maxAvgEnergy = 0;\n  \n  for (let i = 0; i < activities.length - 2; i++) {\n    const threeHourAvg = (activities[i].avg_energy + activities[i+1].avg_energy + activities[i+2].avg_energy) / 3;\n    if (threeHourAvg > maxAvgEnergy) {\n      maxAvgEnergy = threeHourAvg;\n      peakStart = activities[i].hour_of_day;\n      peakEnd = activities[i+2].hour_of_day;\n    }\n  }\n  \n  // Find low energy hours\n  let lowStart = -1;\n  let lowEnd = -1;\n  let minAvgEnergy = 999;\n  \n  for (let i = 0; i < activities.length - 2; i++) {\n    const threeHourAvg = (activities[i].avg_energy + activities[i+1].avg_energy + activities[i+2].avg_energy) / 3;\n    if (threeHourAvg < minAvgEnergy && threeHourAvg > 0) {\n      minAvgEnergy = threeHourAvg;\n      lowStart = activities[i].hour_of_day;\n      lowEnd = activities[i+2].hour_of_day;\n    }\n  }\n  \n  // Calculate confidence based on data points\n  const totalActivities = activities.reduce((sum, a) => sum + a.activity_count, 0);\n  const confidence = Math.min(totalActivities / 50, 1); // Max confidence at 50+ activities\n  \n  // Generate insights\n  const peakInsight = peakStart >= 0 ? `Your peak energy is ${peakStart}:00-${peakEnd}:00. Schedule important tasks during this window.` : null;\n  const lowInsight = lowStart >= 0 ? `Energy dips ${lowStart}:00-${lowEnd}:00. Perfect time for breaks or light tasks.` : null;\n  \n  if (peakStart >= 0) {\n    results.push({\n      json: {\n        user_id: userId,\n        pattern_type: 'peak_energy',\n        hour_start: peakStart,\n        hour_end: peakEnd,\n        confidence_score: confidence.toFixed(2),\n        insights: peakInsight\n      }\n    });\n  }\n  \n  if (lowStart >= 0) {\n    results.push({\n      json: {\n        user_id: userId,\n        pattern_type: 'low_energy',\n        hour_start: lowStart,\n        hour_end: lowEnd,\n        confidence_score: confidence.toFixed(2),\n        insights: lowInsight\n      }\n    });\n  }\n}\n\nreturn results;"
+            },
+            "id": "analyze-patterns",
+            "name": "Analyze Circadian Patterns",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                680,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "operation": "update",
+                "tableId": "circadian_patterns",
+                "filterType": "manual",
+                "matchFields": "user_id,pattern_type",
+                "options": {
+                    "upsert": true
+                }
+            },
+            "id": "supabase-upsert-patterns",
+            "name": "Supabase - Upsert Patterns",
+            "type": "n8n-nodes-base.supabase",
+            "typeVersion": 1,
+            "position": [
+                900,
+                300
+            ],
+            "credentials": {
+                "supabaseApi": {
+                    "id": "YOUR_SUPABASE_CREDENTIALS_ID",
+                    "name": "Supabase account"
+                }
+            }
+        }
+    ],
+    "connections": {
+        "Schedule - Every 6 Hours": {
+            "main": [
+                [
+                    {
+                        "node": "Supabase - Get Activity Data",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Supabase - Get Activity Data": {
+            "main": [
+                [
+                    {
+                        "node": "Analyze Circadian Patterns",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Analyze Circadian Patterns": {
+            "main": [
+                [
+                    {
+                        "node": "Supabase - Upsert Patterns",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        }
+    }
+}

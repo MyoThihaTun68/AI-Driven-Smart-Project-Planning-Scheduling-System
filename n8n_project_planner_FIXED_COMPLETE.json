@@ -1,0 +1,491 @@
+{
+    "name": "AI Project Task Generator (FIXED)",
+    "nodes": [
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "project-task-generator",
+                "responseMode": "lastNode",
+                "options": {}
+            },
+            "id": "webhook-project-submission",
+            "name": "Webhook - Project Submission",
+            "type": "n8n-nodes-base.webhook",
+            "typeVersion": 2.1,
+            "position": [
+                260,
+                240
+            ],
+            "webhookId": "ced1af7f-a90a-44ad-83ec-78b25f3a7e5c"
+        },
+        {
+            "parameters": {
+                "operation": "getAll",
+                "tableId": "rules",
+                "returnAll": true,
+                "filters": {
+                    "conditions": [
+                        {
+                            "keyName": "user_id",
+                            "condition": "eq",
+                            "keyValue": "={{ $('Webhook - Project Submission').first().json.body.user_id || $('Webhook - Project Submission').first().json.user_id }}"
+                        },
+                        {
+                            "keyName": "is_enabled",
+                            "condition": "eq",
+                            "keyValue": "true"
+                        }
+                    ]
+                }
+            },
+            "id": "supabase-get-user-rules",
+            "name": "Supabase - Get User Rules",
+            "type": "n8n-nodes-base.supabase",
+            "typeVersion": 1,
+            "position": [
+                480,
+                240
+            ]
+        },
+        {
+            "parameters": {
+                "promptType": "define",
+                "text": "=Project Title: {{ $('Webhook - Project Submission').first().json.body.title || $('Webhook - Project Submission').first().json.title }}\n\nStart Date: {{ $('Webhook - Project Submission').first().json.body.start_date || $('Webhook - Project Submission').first().json.start_date }}\nEnd Date: {{ $('Webhook - Project Submission').first().json.body.end_date || $('Webhook - Project Submission').first().json.end_date }}\n\nUser Personal Rules:\n{{ $('Supabase - Get User Rules').all().map(item => `- ${item.json.description}`).join('\\n') || 'No personal rules set' }}\n\nContext: The user has provided a project title and timeline. Please break this down into actionable tasks following their personal rules.",
+                "options": {
+                    "systemMessage": "You are an expert Project Manager and AI Planner. Your goal is to break down a project into a detailed, realistic schedule that FILLS the requested timeline.\n\n### INPUTS:\n- **Project**: {{ $('Webhook - Project Submission').first().json.body.title || $('Webhook - Project Submission').first().json.title }}\n- **Timeline**: {{ $('Webhook - Project Submission').first().json.body.start_date || $('Webhook - Project Submission').first().json.start_date }} to {{ $('Webhook - Project Submission').first().json.body.end_date || $('Webhook - Project Submission').first().json.end_date }}\n- **User Rules**: {{ $('Supabase - Get User Rules').all().map(item => `- ${item.json.description}`).join('\\n') || 'None' }}\n\n### CRITICAL INSTRUCTION: FILL THE ENTIRE TIME PERIOD\n\n**STEP 1: Calculate Required Hours**\nFirst, calculate the EXACT number of working hours between Start Date and End Date:\n- Count the number of days (including weekends unless user rules say otherwise)\n- Multiply by 9 hours per day (9 AM - 6 PM working hours)\n- This is your TARGET TOTAL HOURS\n\n**STEP 2: Generate Tasks to Match**\nYou MUST generate enough tasks so that the sum of all `estimated_duration` values equals the TARGET TOTAL HOURS.\n\n**Examples:**\n- **1 Day** = 9 hours = Generate tasks totaling 540 minutes (8-12 tasks)\n- **3 Days** = 27 hours = Generate tasks totaling 1620 minutes (25-35 tasks)\n- **5 Days** = 45 hours = Generate tasks totaling 2700 minutes (40-55 tasks)\n- **7 Days** = 63 hours = Generate tasks totaling 3780 minutes (55-75 tasks)\n\n**STEP 3: Break Down Into Micro-Steps**\nDo NOT create generic tasks like \"Complete Project (8 hours)\".\nBreak EVERYTHING into 30-90 minute chunks:\n- Research → Research Phase 1 (60m), Research Phase 2 (60m), Compile Research (45m)\n- Write Report → Outline (30m), Draft Intro (45m), Draft Section 1 (90m), Draft Section 2 (90m), etc.\n- Review → First Pass Review (60m), Second Pass Review (45m), Final Polish (30m)\n\n**STEP 4: Add Buffer Tasks**\nIf you're still short of the target hours, add:\n- Coffee breaks (15-30m)\n- Review sessions (45-60m)\n- Planning sessions (30-45m)\n- Documentation time (30-60m)\n\n### OUTPUT FORMAT (JSON ONLY):\nReturn a single JSON object with a \"tasks\" array.\n{\n  \"tasks\": [\n    {\n      \"title\": \"Actionable Task Title\",\n      \"description\": \"Specific details on what to do.\",\n      \"estimated_duration\": 45,\n      \"priority\": \"high\",\n      \"dependencies\": []\n    }\n  ]\n}\n\n### RULES:\n1. **Duration**: Use minutes (30, 45, 60, 90, 120).\n2. **Dependencies**: Ensure logical flow (Task B depends on Task A).\n3. **Priorities**: Mix 'high', 'medium', 'low'.\n4. **Strict JSON**: Do not include markdown formatting like ```json ... ```. Just the raw JSON string."
+                }
+            },
+            "id": "ai-agent-generate-tasks",
+            "name": "AI Agent - Generate Tasks",
+            "type": "@n8n/n8n-nodes-langchain.agent",
+            "typeVersion": 3,
+            "position": [
+                700,
+                240
+            ]
+        },
+        {
+            "parameters": {
+                "modelName": "models/gemini-2.0-flash-lite",
+                "options": {}
+            },
+            "id": "google-gemini-chat-model",
+            "name": "Google Gemini Chat Model",
+            "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+            "typeVersion": 1,
+            "position": [
+                700,
+                420
+            ]
+        },
+        {
+            "parameters": {
+                "jsCode": "const agentOutput = $input.first().json;\nconst webhookData = $('Webhook - Project Submission').first().json;\nconst projectId = webhookData.project_id || (webhookData.body && webhookData.body.project_id);\n\nif (!projectId) {\n  throw new Error(\"Project ID not found. Check Webhook input data.\");\n}\n\nlet tasks = [];\n\n// Try to parse AI Agent output text as JSON\nif (agentOutput.output && typeof agentOutput.output === 'string') {\n  try {\n    const parsed = JSON.parse(agentOutput.output);\n    if (parsed.tasks && Array.isArray(parsed.tasks)) {\n      tasks = parsed.tasks;\n    }\n  } catch (e) {\n    // If parsing fails, try to extract JSON from markdown code blocks\n    const jsonMatch = agentOutput.output.match(/```(?:json)?\\s*([\\s\\S]*?)```/);\n    if (jsonMatch) {\n      try {\n        const parsed = JSON.parse(jsonMatch[1]);\n        if (parsed.tasks && Array.isArray(parsed.tasks)) {\n          tasks = parsed.tasks;\n        }\n      } catch (e2) {\n        console.log('Failed to parse JSON from code block:', e2);\n      }\n    }\n  }\n}\n\n// Fallback to existing logic\nif (tasks.length === 0) {\n  if (agentOutput.output && agentOutput.output.tasks && Array.isArray(agentOutput.output.tasks)) {\n    tasks = agentOutput.output.tasks;\n  } else if (agentOutput.tasks && Array.isArray(agentOutput.tasks)) {\n    tasks = agentOutput.tasks;\n  }\n}\n\nif (!tasks || tasks.length === 0) {\n  return [{\n    json: {\n      error: \"No tasks generated\",\n      debug_agentOutput: agentOutput,\n      debug_webhookData: webhookData\n    }\n  }];\n}\n\nreturn tasks.map(task => ({\n  json: {\n    title: task.title || '',\n    description: task.description || '',\n    estimated_duration: parseInt(task.estimated_duration) || 60,\n    priority: task.priority || 'medium',\n    dependencies: Array.isArray(task.dependencies) ? task.dependencies : [],\n    project_id: projectId\n  }\n}));"
+            },
+            "id": "extract-tasks",
+            "name": "Extract Tasks",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                920,
+                240
+            ]
+        },
+        {
+            "parameters": {
+                "jsCode": "// Get all tasks at once\nconst items = $input.all();\nconst returnItems = [];\n\n// Get webhook data for project dates\nconst webhookData = $('Webhook - Project Submission').first().json;\nconst projectStartDate = webhookData.body?.start_date || webhookData.start_date;\nconst projectEndDate = webhookData.body?.end_date || webhookData.end_date;\n\n// Get user rules\nconst userRules = $('Supabase - Get User Rules').all().map(item => item.json.description.toLowerCase());\nconsole.log('User Rules:', userRules);\n\n// Parse rules for scheduling constraints\nconst noSunday = userRules.some(rule => rule.includes('sunday') && rule.includes('no task'));\nconst noSaturday = userRules.some(rule => rule.includes('saturday') && rule.includes('no task'));\nconst noAfter8PM = userRules.some(rule => rule.includes('8pm') && rule.includes('no task'));\nconst noAfter8PMHour = 20; // 8 PM in 24-hour format\n\n// --- Configuration ---\nconst START_HOUR = 9;  // 9 AM\n// Default to 6 PM (18) to fit more tasks\nconst END_HOUR = noAfter8PM ? noAfter8PMHour : 18;   \nconst BREAK_MINUTES = 15;\nconst DEFAULT_DURATION = 45;\nconst TIMEZONE_OFFSET_HOURS = 6.5; // Myanmar is UTC+6:30\n// ---------------------\n\nconsole.log('Scheduling Config:', { START_HOUR, END_HOUR, noSunday, noSaturday, noAfter8PM });\n\n// Helper function to check if a date is Sunday\nfunction isSunday(date) {\n    return date.getDay() === 0;\n}\n\n// Helper function to check if a date is Saturday\nfunction isSaturday(date) {\n    return date.getDay() === 6;\n}\n\n// Helper function to skip restricted days based on user rules\nfunction skipRestrictedDays(date) {\n    let skipped = true;\n    while (skipped) {\n        skipped = false;\n        // Check Sunday rule\n        if (noSunday && isSunday(date)) {\n            console.log('Skipping Sunday (Rule Applied):', date.toISOString());\n            date.setDate(date.getDate() + 1);\n            skipped = true;\n        }\n        // Check Saturday rule\n        else if (noSaturday && isSaturday(date)) {\n            console.log('Skipping Saturday (Rule Applied):', date.toISOString());\n            date.setDate(date.getDate() + 1);\n            skipped = true;\n        }\n    }\n    return date;\n}\n\n// Helper to convert \"Local\" time (stored as UTC) to actual UTC timestamp\nfunction toRealUTC(date) {\n    const realDate = new Date(date);\n    realDate.setMinutes(realDate.getMinutes() - (TIMEZONE_OFFSET_HOURS * 60));\n    return realDate.toISOString();\n}\n\n// Initialize start time (Treating this Date object as \"Local Time Container\")\nlet currentStartTime = new Date();\nif (projectStartDate) {\n    currentStartTime = new Date(projectStartDate);\n    if (currentStartTime.getHours() === 0 && currentStartTime.getMinutes() === 0) {\n        currentStartTime.setHours(START_HOUR, 0, 0, 0);\n    }\n    \n    // Enforce working hours\n    if (currentStartTime.getHours() < START_HOUR) {\n        currentStartTime.setHours(START_HOUR, 0, 0, 0);\n    } else if (currentStartTime.getHours() >= END_HOUR) {\n        currentStartTime.setDate(currentStartTime.getDate() + 1);\n        currentStartTime.setHours(START_HOUR, 0, 0, 0);\n    }\n} else {\n    currentStartTime.setDate(currentStartTime.getDate() + 1);\n    currentStartTime.setHours(START_HOUR, 0, 0, 0);\n}\n\n// Skip restricted days initially\ncurrentStartTime = skipRestrictedDays(currentStartTime);\n\n// Schedule tasks\nfor (let i = 0; i < items.length; i++) {\n    const task = items[i].json;\n    const durationMinutes = parseInt(task.estimated_duration) || DEFAULT_DURATION;\n\n    // Calculate End Time\n    let endTime = new Date(currentStartTime.getTime() + (durationMinutes * 60 * 1000));\n\n    // Check if task START or END goes past END_HOUR\n    const dayEnd = new Date(currentStartTime);\n    dayEnd.setHours(END_HOUR, 0, 0, 0);\n\n    // If task STARTS at or after END_HOUR, or ENDS after END_HOUR, move to next day\n    if (currentStartTime.getHours() >= END_HOUR || endTime > dayEnd) {\n        console.log(`Task would end at ${endTime.toLocaleTimeString()}, moving to next day`);\n        currentStartTime.setDate(currentStartTime.getDate() + 1);\n        currentStartTime.setHours(START_HOUR, 0, 0, 0);\n\n        currentStartTime = skipRestrictedDays(currentStartTime);\n\n        endTime = new Date(currentStartTime.getTime() + (durationMinutes * 60 * 1000));\n    }\n\n    // Double-check: If we landed on a restricted day (e.g. via date math), skip it\n    if ((noSunday && isSunday(currentStartTime)) || (noSaturday && isSaturday(currentStartTime))) {\n        currentStartTime = skipRestrictedDays(currentStartTime);\n        endTime = new Date(currentStartTime.getTime() + (durationMinutes * 60 * 1000));\n    }\n\n    // Add to results - Convert \"Local\" time to Real UTC for DB/Calendar\n    returnItems.push({\n        json: {\n            ...task,\n            scheduled_start: toRealUTC(currentStartTime),\n            scheduled_end: toRealUTC(endTime)\n        }\n    });\n\n    // Set start time for the NEXT task (End Time + Break)\n    currentStartTime = new Date(endTime.getTime() + (BREAK_MINUTES * 60 * 1000));\n\n    // If break pushes us to or past END_HOUR, move to next day\n    const nextDayCheck = new Date(currentStartTime);\n    nextDayCheck.setHours(END_HOUR, 0, 0, 0);\n\n    if (currentStartTime >= nextDayCheck) {\n        console.log(`Next task would start at ${currentStartTime.toLocaleTimeString()}, moving to next day`);\n        currentStartTime.setDate(currentStartTime.getDate() + 1);\n        currentStartTime.setHours(START_HOUR, 0, 0, 0);\n        currentStartTime = skipRestrictedDays(currentStartTime);\n    }\n}\n\nreturn returnItems;"
+            },
+            "id": "calculate-schedule-time",
+            "name": "Calculate Schedule Time",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                1140,
+                240
+            ]
+        },
+        {
+            "parameters": {
+                "tableId": "generated_tasks",
+                "fieldsUi": {
+                    "fieldValues": [
+                        {
+                            "fieldId": "title",
+                            "fieldValue": "={{ $json.title }}"
+                        },
+                        {
+                            "fieldId": "description",
+                            "fieldValue": "={{ $json.description }}"
+                        },
+                        {
+                            "fieldId": "estimated_duration",
+                            "fieldValue": "={{ $json.estimated_duration }}"
+                        },
+                        {
+                            "fieldId": "priority",
+                            "fieldValue": "={{ $json.priority }}"
+                        },
+                        {
+                            "fieldId": "status",
+                            "fieldValue": "pending"
+                        },
+                        {
+                            "fieldId": "project_id",
+                            "fieldValue": "={{ $json.project_id }}"
+                        },
+                        {
+                            "fieldId": "scheduled_start",
+                            "fieldValue": "={{ $json.scheduled_start }}"
+                        },
+                        {
+                            "fieldId": "scheduled_end",
+                            "fieldValue": "={{ $json.scheduled_end }}"
+                        }
+                    ]
+                }
+            },
+            "id": "supabase-insert-task",
+            "name": "Supabase - Insert Task",
+            "type": "n8n-nodes-base.supabase",
+            "typeVersion": 1,
+            "position": [
+                1360,
+                240
+            ]
+        },
+        {
+            "parameters": {
+                "operation": "getAll",
+                "tableId": "user_google_tokens",
+                "returnAll": true,
+                "filters": {
+                    "conditions": [
+                        {
+                            "keyName": "user_id",
+                            "condition": "eq",
+                            "keyValue": "={{ $('Webhook - Project Submission').first().json.body.user_id || $('Webhook - Project Submission').first().json.user_id }}"
+                        }
+                    ]
+                }
+            },
+            "id": "supabase-get-user-token",
+            "name": "Supabase - Get User Token",
+            "type": "n8n-nodes-base.supabase",
+            "typeVersion": 1,
+            "position": [
+                1580,
+                240
+            ]
+        },
+        {
+            "parameters": {
+                "conditions": {
+                    "options": {
+                        "caseSensitive": true,
+                        "leftValue": "",
+                        "typeValidation": "strict",
+                        "version": 2
+                    },
+                    "conditions": [
+                        {
+                            "id": "id-1",
+                            "leftValue": "={{ $('Supabase - Get User Token').first().json.access_token }}",
+                            "operator": {
+                                "type": "string",
+                                "operation": "notEmpty"
+                            }
+                        }
+                    ],
+                    "combinator": "and"
+                },
+                "options": {}
+            },
+            "id": "check-token-exists",
+            "name": "Check Token Exists",
+            "type": "n8n-nodes-base.if",
+            "typeVersion": 2.2,
+            "position": [
+                1800,
+                240
+            ]
+        },
+        {
+            "parameters": {
+                "options": {}
+            },
+            "id": "split-in-batches",
+            "name": "Split In Batches - Rate Limit",
+            "type": "n8n-nodes-base.splitInBatches",
+            "typeVersion": 3,
+            "position": [
+                2020,
+                240
+            ]
+        },
+        {
+            "parameters": {
+                "method": "POST",
+                "url": "https://www.googleapis.com/calendar/v3/calendars/primary/events",
+                "sendHeaders": true,
+                "headerParameters": {
+                    "parameters": [
+                        {
+                            "name": "Authorization",
+                            "value": "=Bearer {{ $('Supabase - Get User Token').first().json.access_token }}"
+                        },
+                        {
+                            "name": "Content-Type",
+                            "value": "application/json"
+                        }
+                    ]
+                },
+                "sendBody": true,
+                "specifyBody": "json",
+                "jsonBody": "={\n  \"summary\": \"{{ $('Webhook - Project Submission').first().json.body.title || $('Webhook - Project Submission').first().json.title }} - {{ $('Supabase - Insert Task').item.json.title }}\",\n  \"description\": \"Project: {{ $('Webhook - Project Submission').first().json.body.title || $('Webhook - Project Submission').first().json.title }}\\n\\n{{ $('Supabase - Insert Task').item.json.description }}\\n\\nPriority: {{ $('Supabase - Insert Task').item.json.priority }}\\nEstimated Duration: {{ $('Supabase - Insert Task').item.json.estimated_duration }} minutes\",\n  \"start\": {\n    \"dateTime\": \"{{ $('Supabase - Insert Task').item.json.scheduled_start.replace('.000Z', '') }}\",\n    \"timeZone\": \"Asia/Yangon\"\n  },\n  \"end\": {\n    \"dateTime\": \"{{ $('Supabase - Insert Task').item.json.scheduled_end.replace('.000Z', '') }}\",\n    \"timeZone\": \"Asia/Yangon\"\n  },\n  \"reminders\": {\n    \"useDefault\": false,\n    \"overrides\": [\n      { \"method\": \"email\", \"minutes\": 30 },\n      { \"method\": \"popup\", \"minutes\": 15 }\n    ]\n  }\n}",
+                "options": {}
+            },
+            "id": "create-calendar-event",
+            "name": "Create Calendar Event (Dynamic)",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.2,
+            "position": [
+                2240,
+                240
+            ]
+        },
+        {
+            "parameters": {
+                "operation": "update",
+                "tableId": "generated_tasks",
+                "filters": {
+                    "conditions": [
+                        {
+                            "keyName": "id",
+                            "condition": "eq",
+                            "keyValue": "={{ $('Supabase - Insert Task').item.json.id }}"
+                        }
+                    ]
+                },
+                "fieldsUi": {
+                    "fieldValues": [
+                        {
+                            "fieldId": "calendar_event_id",
+                            "fieldValue": "={{ $json.id }}"
+                        }
+                    ]
+                }
+            },
+            "id": "supabase-save-calendar-id",
+            "name": "Supabase - Save Calendar ID",
+            "type": "n8n-nodes-base.supabase",
+            "typeVersion": 1,
+            "position": [
+                2460,
+                240
+            ]
+        },
+        {
+            "parameters": {
+                "amount": 1.5
+            },
+            "id": "wait-rate-limit",
+            "name": "Wait - 1.5 Seconds",
+            "type": "n8n-nodes-base.wait",
+            "typeVersion": 1.1,
+            "position": [
+                2680,
+                240
+            ],
+            "webhookId": "25449550-76a0-4553-9d3a-6b5c4573aa49"
+        },
+        {
+            "parameters": {
+                "operation": "update",
+                "tableId": "project_submissions",
+                "filters": {
+                    "conditions": [
+                        {
+                            "keyName": "id",
+                            "condition": "eq",
+                            "keyValue": "={{ $('Webhook - Project Submission').first().json.body.project_id || $('Webhook - Project Submission').first().json.project_id }}"
+                        }
+                    ]
+                },
+                "fieldsUi": {
+                    "fieldValues": [
+                        {
+                            "fieldId": "status",
+                            "fieldValue": "completed"
+                        },
+                        {
+                            "fieldId": "processed_at",
+                            "fieldValue": "={{ $now.toISO() }}"
+                        }
+                    ]
+                }
+            },
+            "id": "supabase-update-project-status",
+            "name": "Supabase - Update Project Status",
+            "type": "n8n-nodes-base.supabase",
+            "typeVersion": 1,
+            "position": [
+                2020,
+                60
+            ]
+        }
+    ],
+    "connections": {
+        "Webhook - Project Submission": {
+            "main": [
+                [
+                    {
+                        "node": "Supabase - Get User Rules",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Supabase - Get User Rules": {
+            "main": [
+                [
+                    {
+                        "node": "AI Agent - Generate Tasks",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "AI Agent - Generate Tasks": {
+            "main": [
+                [
+                    {
+                        "node": "Extract Tasks",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Google Gemini Chat Model": {
+            "ai_languageModel": [
+                [
+                    {
+                        "node": "AI Agent - Generate Tasks",
+                        "type": "ai_languageModel",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Extract Tasks": {
+            "main": [
+                [
+                    {
+                        "node": "Calculate Schedule Time",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Calculate Schedule Time": {
+            "main": [
+                [
+                    {
+                        "node": "Supabase - Insert Task",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Supabase - Insert Task": {
+            "main": [
+                [
+                    {
+                        "node": "Supabase - Get User Token",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Supabase - Get User Token": {
+            "main": [
+                [
+                    {
+                        "node": "Check Token Exists",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Check Token Exists": {
+            "main": [
+                [
+                    {
+                        "node": "Split In Batches - Rate Limit",
+                        "type": "main",
+                        "index": 0
+                    }
+                ],
+                []
+            ]
+        },
+        "Split In Batches - Rate Limit": {
+            "main": [
+                [
+                    {
+                        "node": "Supabase - Update Project Status",
+                        "type": "main",
+                        "index": 0
+                    }
+                ],
+                [
+                    {
+                        "node": "Create Calendar Event (Dynamic)",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Create Calendar Event (Dynamic)": {
+            "main": [
+                [
+                    {
+                        "node": "Supabase - Save Calendar ID",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Supabase - Save Calendar ID": {
+            "main": [
+                [
+                    {
+                        "node": "Wait - 1.5 Seconds",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Wait - 1.5 Seconds": {
+            "main": [
+                [
+                    {
+                        "node": "Split In Batches - Rate Limit",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        }
+    },
+    "pinData": {}
+}

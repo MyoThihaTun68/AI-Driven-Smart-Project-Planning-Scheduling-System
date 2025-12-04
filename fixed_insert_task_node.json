@@ -1,0 +1,55 @@
+{
+    "parameters": {
+        "tableId": "generated_tasks",
+        "fieldsUi": {
+            "fieldValues": [
+                {
+                    "fieldId": "title",
+                    "fieldValue": "={{ $json.title }}"
+                },
+                {
+                    "fieldId": "description",
+                    "fieldValue": "={{ $json.description }}"
+                },
+                {
+                    "fieldId": "estimated_duration",
+                    "fieldValue": "={{ $json.estimated_duration }}"
+                },
+                {
+                    "fieldId": "priority",
+                    "fieldValue": "={{ $json.priority }}"
+                },
+                {
+                    "fieldId": "status",
+                    "fieldValue": "scheduled"
+                },
+                {
+                    "fieldId": "project_id",
+                    "fieldValue": "={{ $json.project_id }}"
+                },
+                {
+                    "fieldId": "scheduled_start",
+                    "fieldValue": "={{ $json.scheduled_start }}"
+                },
+                {
+                    "fieldId": "scheduled_end",
+                    "fieldValue": "={{ $json.scheduled_end }}"
+                }
+            ]
+        }
+    },
+    "id": "44550709-f49e-4c24-9281-58d5ef3f9ebf",
+    "name": "Supabase - Insert Task",
+    "type": "n8n-nodes-base.supabase",
+    "typeVersion": 1,
+    "position": [
+        3696,
+        5184
+    ],
+    "credentials": {
+        "supabaseApi": {
+            "id": "3B7NZNYjAMqIIe66",
+            "name": "Supabase account"
+        }
+    }
+}

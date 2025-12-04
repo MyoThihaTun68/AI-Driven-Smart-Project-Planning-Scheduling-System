@@ -1,0 +1,475 @@
+{
+    "nodes": [
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "project-task-generator",
+                "responseMode": "lastNode",
+                "options": {}
+            },
+            "id": "58c7c155-894e-4d39-8887-6fd3f34060b8",
+            "name": "Webhook - Project Submission",
+            "type": "n8n-nodes-base.webhook",
+            "typeVersion": 2.1,
+            "position": [
+                -672,
+                6360
+            ],
+            "webhookId": "ced1af7f-a90a-44ad-83ec-78b25f3a7e5c"
+        },
+        {
+            "parameters": {
+                "tableId": "generated_tasks",
+                "fieldsUi": {
+                    "fieldValues": [
+                        {
+                            "fieldId": "title",
+                            "fieldValue": "={{ $json.title }}"
+                        },
+                        {
+                            "fieldId": "description",
+                            "fieldValue": "={{ $json.description }}"
+                        },
+                        {
+                            "fieldId": "estimated_duration",
+                            "fieldValue": "={{ $json.estimated_duration }}"
+                        },
+                        {
+                            "fieldId": "priority",
+                            "fieldValue": "={{ $json.priority }}"
+                        },
+                        {
+                            "fieldId": "status",
+                            "fieldValue": "pending"
+                        },
+                        {
+                            "fieldId": "project_id",
+                            "fieldValue": "={{ $json.project_id }}"
+                        },
+                        {
+                            "fieldId": "scheduled_start",
+                            "fieldValue": "={{ $json.scheduled_start }}"
+                        },
+                        {
+                            "fieldId": "scheduled_end",
+                            "fieldValue": "={{ $json.scheduled_end }}"
+                        }
+                    ]
+                }
+            },
+            "id": "44550709-f49e-4c24-9281-58d5ef3f9ebf",
+            "name": "Supabase - Insert Task",
+            "type": "n8n-nodes-base.supabase",
+            "typeVersion": 1,
+            "position": [
+                576,
+                6360
+            ],
+            "credentials": {
+                "supabaseApi": {
+                    "id": "3B7NZNYjAMqIIe66",
+                    "name": "Supabase account"
+                }
+            }
+        },
+        {
+            "parameters": {
+                "jsCode": "// Get all tasks at once\nconst items = $input.all();\nconst returnItems = [];\n\n// Get webhook data for project dates\nconst webhookData = $('Webhook - Project Submission').first().json;\nconst projectStartDate = webhookData.body?.start_date || webhookData.start_date;\nconst projectEndDate = webhookData.body?.end_date || webhookData.end_date;\n\n// --- Configuration ---\nconst START_HOUR = 9;  // 9 AM\nconst END_HOUR = 17;   // 5 PM\nconst BREAK_MINUTES = 15;\nconst DEFAULT_DURATION = 45; // Reduced from 60 to fit more tasks\n// ---------------------\n\n// Helper function to check if a date is a weekend\nfunction isWeekend(date) {\n  const day = date.getDay();\n  return day === 0 || day === 6; // Sunday = 0, Saturday = 6\n}\n\n// Helper function to skip to next working day\nfunction skipToNextWorkingDay(date) {\n  while (isWeekend(date)) {\n    date.setDate(date.getDate() + 1);\n  }\n  return date;\n}\n\n// Initialize start time\nlet currentStartTime = new Date();\nif (projectStartDate) {\n  currentStartTime = new Date(projectStartDate);\n  // If the user provided a specific time (e.g. 2 PM), respect it for the first day\n  // But ensure it's within working hours\n  if (currentStartTime.getHours() < START_HOUR) {\n      currentStartTime.setHours(START_HOUR, 0, 0, 0);\n  } else if (currentStartTime.getHours() >= END_HOUR) {\n      // If start time is after 5 PM, move to next day\n      currentStartTime.setDate(currentStartTime.getDate() + 1);\n      currentStartTime.setHours(START_HOUR, 0, 0, 0);\n  }\n} else {\n  currentStartTime.setDate(currentStartTime.getDate() + 1);\n  currentStartTime.setHours(START_HOUR, 0, 0, 0);\n}\n\n// Skip to next working day if starting on weekend\ncurrentStartTime = skipToNextWorkingDay(currentStartTime);\n\n// Parse project end date\nlet projectDeadline = null;\nif (projectEndDate) {\n  projectDeadline = new Date(projectEndDate);\n}\n\n// Schedule tasks\nfor (let i = 0; i < items.length; i++) {\n  const task = items[i].json;\n  const durationMinutes = parseInt(task.estimated_duration) || DEFAULT_DURATION;\n\n  // Calculate End Time\n  let endTime = new Date(currentStartTime.getTime() + (durationMinutes * 60 * 1000));\n\n  // Check if task fits in the current day (before END_HOUR)\n  const dayEnd = new Date(currentStartTime);\n  dayEnd.setHours(END_HOUR, 0, 0, 0);\n\n  // If this task pushes past 5 PM, move it to the next working day\n  if (endTime > dayEnd) {\n    currentStartTime.setDate(currentStartTime.getDate() + 1);\n    currentStartTime.setHours(START_HOUR, 0, 0, 0);\n    \n    // Skip weekends\n    currentStartTime = skipToNextWorkingDay(currentStartTime);\n    \n    // Recalculate End Time\n    endTime = new Date(currentStartTime.getTime() + (durationMinutes * 60 * 1000));\n  }\n\n  // Add to results\n  returnItems.push({\n    json: {\n      ...task,\n      scheduled_start: currentStartTime.toISOString(),\n      scheduled_end: endTime.toISOString()\n    }\n  });\n\n  // Set start time for the NEXT task (End Time + Break)\n  currentStartTime = new Date(endTime.getTime() + (BREAK_MINUTES * 60 * 1000));\n}\n\nreturn returnItems;"
+            },
+            "id": "8d9b8c6b-ba0a-4c9a-9e16-d6a9b0b80006",
+            "name": "Calculate Schedule Time",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                352,
+                6360
+            ]
+        },
+        {
+            "parameters": {
+                "operation": "update",
+                "tableId": "project_submissions",
+                "filters": {
+                    "conditions": [
+                        {
+                            "keyName": "id",
+                            "condition": "eq",
+                            "keyValue": "={{ $('Webhook - Project Submission').first().json.body.project_id || $('Webhook - Project Submission').first().json.project_id }}"
+                        }
+                    ]
+                },
+                "fieldsUi": {
+                    "fieldValues": [
+                        {
+                            "fieldId": "status",
+                            "fieldValue": "completed"
+                        },
+                        {
+                            "fieldId": "processed_at",
+                            "fieldValue": "={{ $now.toISO() }}"
+                        }
+                    ]
+                }
+            },
+            "id": "2dafb537-3a65-4cbf-8dc3-4175e49be1f8",
+            "name": "Supabase - Update Project Status",
+            "type": "n8n-nodes-base.supabase",
+            "typeVersion": 1,
+            "position": [
+                1750,
+                6336
+            ],
+            "credentials": {
+                "supabaseApi": {
+                    "id": "3B7NZNYjAMqIIe66",
+                    "name": "Supabase account"
+                }
+            }
+        },
+        {
+            "parameters": {
+                "promptType": "define",
+                "text": "=Project Title: {{ $('Webhook - Project Submission').first().json.body.title || $('Webhook - Project Submission').first().json.title }}\n\nStart Date: {{ $('Webhook - Project Submission').first().json.body.start_date || $('Webhook - Project Submission').first().json.start_date }}\nEnd Date: {{ $('Webhook - Project Submission').first().json.body.end_date || $('Webhook - Project Submission').first().json.end_date }}\n\nUser Personal Rules:\n{{ $('Supabase - Get User Rules').all().map(item => `- ${item.json.description}`).join('\\n') || 'No personal rules set' }}\n\nContext: The user has provided a project title and timeline. Please break this down into actionable tasks following their personal rules.",
+                "options": {
+                    "systemMessage": "You are a project planning assistant that analyzes projects and generates detailed task lists tailored to user preferences.\n\nYour task is to:\n1. Analyze the provided project title, description, and timeline\n2. Review the user's personal rules and incorporate them into task generation\n3. Scale task count strictly based on project duration:\n   - 1 day: 3-5 tasks (Essential steps only)\n   - 2-3 days: 6-10 tasks\n   - 4-7 days: 10-15 tasks\n   - 8-14 days: 15-25 tasks\n   - 15+ days: 25+ tasks\n4. Break down the project into specific, actionable tasks\n5. Estimate realistic duration for each task in minutes (30, 45, 60, 90, etc.)\n6. Assign priority levels (low, medium, high)\n7. Identify any task dependencies\n\nFor each task, provide:\n- A clear, concise title\n- A detailed description\n- Estimated duration in minutes\n- Priority level\n- Dependencies\n\nIMPORTANT RULES:\n- For short projects (1-2 days), keep tasks concise and under 60 minutes each.\n- Ensure the total duration of all tasks does not exceed the project timeline (assuming 8 working hours/day).\n- Return ONLY a valid JSON object in this exact format:\n\n{\n  \"tasks\": [\n    {\n      \"title\": \"Task title\",\n      \"description\": \"Task description\",\n      \"estimated_duration\": 45,\n      \"priority\": \"high\",\n      \"dependencies\": []\n    }\n  ]\n}"
+                }
+            },
+            "id": "7d2080bc-c581-4fb8-b2a3-a84256b59417",
+            "name": "AI Agent - Generate Tasks",
+            "type": "@n8n/n8n-nodes-langchain.agent",
+            "typeVersion": 3,
+            "position": [
+                -224,
+                6360
+            ]
+        },
+        {
+            "parameters": {
+                "modelName": "models/gemini-2.0-flash-lite",
+                "options": {}
+            },
+            "id": "e49b9fb9-297d-4a01-bd7a-6d0ebd1ae1d5",
+            "name": "Google Gemini Chat Model",
+            "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+            "typeVersion": 1,
+            "position": [
+                -152,
+                6584
+            ],
+            "credentials": {
+                "googlePalmApi": {
+                    "id": "ZUs1I9EwwHAl28gn",
+                    "name": "Google Gemini(PaLM) Api account"
+                }
+            }
+        },
+        {
+            "parameters": {
+                "jsCode": "const agentOutput = $input.first().json;\nconst webhookData = $('Webhook - Project Submission').first().json;\nconst projectId = webhookData.project_id || (webhookData.body && webhookData.body.project_id);\n\nif (!projectId) {\n  throw new Error(\"Project ID not found. Check Webhook input data.\");\n}\n\nlet tasks = [];\n\n// Try to parse AI Agent output text as JSON\nif (agentOutput.output && typeof agentOutput.output === 'string') {\n  try {\n    const parsed = JSON.parse(agentOutput.output);\n    if (parsed.tasks && Array.isArray(parsed.tasks)) {\n      tasks = parsed.tasks;\n    }\n  } catch (e) {\n    // If parsing fails, try to extract JSON from markdown code blocks\n    const jsonMatch = agentOutput.output.match(/```(?:json)?\\s*([\\s\\S]*?)```/);\n    if (jsonMatch) {\n      try {\n        const parsed = JSON.parse(jsonMatch[1]);\n        if (parsed.tasks && Array.isArray(parsed.tasks)) {\n          tasks = parsed.tasks;\n        }\n      } catch (e2) {\n        console.log('Failed to parse JSON from code block:', e2);\n      }\n    }\n  }\n}\n\n// Fallback to existing logic\nif (tasks.length === 0) {\n  if (agentOutput.output && agentOutput.output.tasks && Array.isArray(agentOutput.output.tasks)) {\n    tasks = agentOutput.output.tasks;\n  } else if (agentOutput.tasks && Array.isArray(agentOutput.tasks)) {\n    tasks = agentOutput.tasks;\n  }\n}\n\nif (!tasks || tasks.length === 0) {\n  return [{\n    json: {\n      error: \"No tasks generated\",\n      debug_agentOutput: agentOutput,\n      debug_webhookData: webhookData\n    }\n  }];\n}\n\nreturn tasks.map(task => ({\n  json: {\n    title: task.title || '',\n    description: task.description || '',\n    estimated_duration: parseInt(task.estimated_duration) || 60,\n    priority: task.priority || 'medium',\n    dependencies: Array.isArray(task.dependencies) ? task.dependencies : [],\n    project_id: projectId\n  }\n}));"
+            },
+            "id": "21b71ddc-3ef2-4a16-9e28-9af395a2ad1e",
+            "name": "Extract Tasks",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                128,
+                6360
+            ]
+        },
+        {
+            "parameters": {
+                "operation": "getAll",
+                "tableId": "user_google_tokens",
+                "returnAll": true,
+                "filters": {
+                    "conditions": [
+                        {
+                            "keyName": "user_id",
+                            "condition": "eq",
+                            "keyValue": "={{ $('Webhook - Project Submission').first().json.body.user_id || $('Webhook - Project Submission').first().json.user_id }}"
+                        }
+                    ]
+                }
+            },
+            "id": "3aa23e12-7266-4ac0-a125-a95cdcdb60de",
+            "name": "Supabase - Get User Token",
+            "type": "n8n-nodes-base.supabase",
+            "typeVersion": 1,
+            "position": [
+                800,
+                6360
+            ],
+            "credentials": {
+                "supabaseApi": {
+                    "id": "3B7NZNYjAMqIIe66",
+                    "name": "Supabase account"
+                }
+            }
+        },
+        {
+            "parameters": {
+                "method": "POST",
+                "url": "https://www.googleapis.com/calendar/v3/calendars/primary/events",
+                "sendHeaders": true,
+                "headerParameters": {
+                    "parameters": [
+                        {
+                            "name": "Authorization",
+                            "value": "=Bearer {{ $('Supabase - Get User Token').first().json.access_token }}"
+                        },
+                        {
+                            "name": "Content-Type",
+                            "value": "application/json"
+                        }
+                    ]
+                },
+                "sendBody": true,
+                "specifyBody": "json",
+                "jsonBody": "={\n  \"summary\": \"{{ $('Webhook - Project Submission').first().json.body.title || $('Webhook - Project Submission').first().json.title }} - {{ $('Supabase - Insert Task').item.json.title }}\",\n  \"description\": \"Project: {{ $('Webhook - Project Submission').first().json.body.title || $('Webhook - Project Submission').first().json.title }}\\n\\n{{ $('Supabase - Insert Task').item.json.description }}\\n\\nPriority: {{ $('Supabase - Insert Task').item.json.priority }}\\nEstimated Duration: {{ $('Supabase - Insert Task').item.json.estimated_duration }} minutes\",\n  \"start\": {\n    \"dateTime\": \"{{ $('Supabase - Insert Task').item.json.scheduled_start }}\",\n    \"timeZone\": \"Asia/Yangon\"\n  },\n  \"end\": {\n    \"dateTime\": \"{{ $('Supabase - Insert Task').item.json.scheduled_end }}\",\n    \"timeZone\": \"Asia/Yangon\"\n  },\n  \"reminders\": {\n    \"useDefault\": false,\n    \"overrides\": [\n      { \"method\": \"email\", \"minutes\": 30 },\n      { \"method\": \"popup\", \"minutes\": 15 }\n    ]\n  }\n}",
+                "options": {}
+            },
+            "id": "078c29e4-25b6-40b0-8623-233f8c006863",
+            "name": "Create Calendar Event (Dynamic)",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.2,
+            "position": [
+                1296,
+                6208
+            ]
+        },
+        {
+            "parameters": {
+                "conditions": {
+                    "options": {
+                        "caseSensitive": true,
+                        "leftValue": "",
+                        "typeValidation": "strict",
+                        "version": 2
+                    },
+                    "conditions": [
+                        {
+                            "id": "id-1",
+                            "leftValue": "={{ $('Supabase - Get User Token').first().json.access_token }}",
+                            "operator": {
+                                "type": "string",
+                                "operation": "notEmpty"
+                            }
+                        }
+                    ],
+                    "combinator": "and"
+                },
+                "options": {}
+            },
+            "id": "b6632dea-069c-462e-8552-02acc4ada505",
+            "name": "Check Token Exists",
+            "type": "n8n-nodes-base.if",
+            "typeVersion": 2.2,
+            "position": [
+                1024,
+                6360
+            ]
+        },
+        {
+            "parameters": {
+                "operation": "getAll",
+                "tableId": "rules",
+                "returnAll": true,
+                "filters": {
+                    "conditions": [
+                        {
+                            "keyName": "user_id",
+                            "condition": "eq",
+                            "keyValue": "={{ $('Webhook - Project Submission').first().json.body.user_id || $('Webhook - Project Submission').first().json.user_id }}"
+                        },
+                        {
+                            "keyName": "is_enabled",
+                            "condition": "eq",
+                            "keyValue": "true"
+                        }
+                    ]
+                }
+            },
+            "id": "791775a1-efee-4f0d-a709-214035bee6f5",
+            "name": "Supabase - Get User Rules",
+            "type": "n8n-nodes-base.supabase",
+            "typeVersion": 1,
+            "position": [
+                -448,
+                6360
+            ],
+            "credentials": {
+                "supabaseApi": {
+                    "id": "3B7NZNYjAMqIIe66",
+                    "name": "Supabase account"
+                }
+            }
+        },
+        {
+            "parameters": {
+                "operation": "update",
+                "tableId": "generated_tasks",
+                "filters": {
+                    "conditions": [
+                        {
+                            "keyName": "id",
+                            "condition": "eq",
+                            "keyValue": "={{ $('Supabase - Insert Task').item.json.id }}"
+                        }
+                    ]
+                },
+                "fieldsUi": {
+                    "fieldValues": [
+                        {
+                            "fieldId": "calendar_event_id",
+                            "fieldValue": "={{ $json.id }}"
+                        }
+                    ]
+                }
+            },
+            "id": "a1b2c3d4-e5f6-4a5b-8c9d-0e1f2a3b4c5d",
+            "name": "Supabase - Save Calendar ID",
+            "type": "n8n-nodes-base.supabase",
+            "typeVersion": 1,
+            "position": [
+                1550,
+                6208
+            ],
+            "credentials": {
+                "supabaseApi": {
+                    "id": "3B7NZNYjAMqIIe66",
+                    "name": "Supabase account"
+                }
+            }
+        }
+    ],
+    "connections": {
+        "Webhook - Project Submission": {
+            "main": [
+                [
+                    {
+                        "node": "Supabase - Get User Rules",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Supabase - Insert Task": {
+            "main": [
+                [
+                    {
+                        "node": "Supabase - Get User Token",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Calculate Schedule Time": {
+            "main": [
+                [
+                    {
+                        "node": "Supabase - Insert Task",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "AI Agent - Generate Tasks": {
+            "main": [
+                [
+                    {
+                        "node": "Extract Tasks",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Google Gemini Chat Model": {
+            "ai_languageModel": [
+                [
+                    {
+                        "node": "AI Agent - Generate Tasks",
+                        "type": "ai_languageModel",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Extract Tasks": {
+            "main": [
+                [
+                    {
+                        "node": "Calculate Schedule Time",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Supabase - Get User Token": {
+            "main": [
+                [
+                    {
+                        "node": "Check Token Exists",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Create Calendar Event (Dynamic)": {
+            "main": [
+                [
+                    {
+                        "node": "Supabase - Save Calendar ID",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Check Token Exists": {
+            "main": [
+                [
+                    {
+                        "node": "Create Calendar Event (Dynamic)",
+                        "type": "main",
+                        "index": 0
+                    }
+                ],
+                [
+                    {
+                        "node": "Supabase - Update Project Status",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Supabase - Get User Rules": {
+            "main": [
+                [
+                    {
+                        "node": "AI Agent - Generate Tasks",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Supabase - Save Calendar ID": {
+            "main": [
+                [
+                    {
+                        "node": "Supabase - Update Project Status",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        }
+    }
+}
